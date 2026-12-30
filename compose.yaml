@@ -1,0 +1,86 @@
+name: go-observability-demo
+
+services:
+  shop-api:
+    build:
+      context: ./app
+      args:
+        VERSION: ${VERSION:-1.4.2}
+    image: shop-api:${VERSION:-1.4.2}
+    ports: ["127.0.0.1:${API_PORT:-8090}:8090"]
+    environment:
+      # without pool_max_conns the pool size follows your CPU count
+      DATABASE_URL: postgres://shop:shop@postgres:5432/shop?pool_max_conns=8
+      REDIS_ADDR: redis:6379
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_METRIC_EXPORT_INTERVAL: "2000"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      otel-collector: { condition: service_started }
+
+  postgres:
+    image: postgres:18.7-alpine
+    cpus: ${POSTGRES_CPUS:-4}
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
+    healthcheck:
+      # over TCP: the server that runs seed.sql only listens on the socket,
+      # so this passes only after the 30 million rows are in
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shop"]
+      interval: 5s
+      start_period: 15m
+
+  redis:
+    image: redis:8.12.2-alpine
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol/${COLLECTOR_CONFIG:-collector.yaml}"]
+    volumes: ["./otel:/etc/otelcol:ro"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  tempo:
+    image: grafana/tempo:3.1.2
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo:/var/tempo
+
+  loki:
+    image: grafana/loki:3.6.24
+    volumes: ["loki:/loki"]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-otlp-receiver
+      - --web.enable-remote-write-receiver
+      - --enable-feature=exemplar-storage
+    volumes: ["prometheus:/prometheus"]
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1s
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana-dashboards:ro
+      - grafana:/var/lib/grafana
+
+volumes:
+  pgdata:
+  tempo:
+  loki:
+  prometheus:
+  grafana:

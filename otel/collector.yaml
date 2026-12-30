@@ -1,0 +1,47 @@
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+  postgresql:
+    endpoint: postgres:5432
+    username: shop
+    password: shop
+    databases: [shop]
+    tls: { insecure: true }
+    collection_interval: 5s
+    metrics:
+      postgresql.sequential_scans: { enabled: true }
+      postgresql.blks_hit: { enabled: true }
+      postgresql.blks_read: { enabled: true }
+      postgresql.deadlocks: { enabled: true }
+  redis:
+    endpoint: redis:6379
+    collection_interval: 5s
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: otel-collector
+          scrape_interval: 2s
+          static_configs:
+            - targets: [localhost:8888]
+
+exporters:
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    tls: { insecure: true }
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_grpc/tempo]
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_http/loki]
+    metrics:
+      receivers: [otlp, postgresql, redis, prometheus]
+      exporters: [otlp_http/prometheus]
